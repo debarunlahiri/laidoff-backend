@@ -150,6 +150,7 @@ Every response includes `X-Request-Id`. Use it to correlate database API, SQL, a
 - `GET /posts/report-categories`: `[{value,label}]` allowed report categories.
 - `GET /posts/topic-options`: the allowed post topics (public), so clients do not hard-code them.
 - `GET /daily-reminder` (public): `{id, quote, supportingText}`, one active row per UTC day from `daily_reminders`; 204 when none are active.
+- `GET /seo/sitemap` (public, cached 15 min): `{profiles:[{slug,updatedAt}], posts:[{id,updatedAt}], referrals:[{id,updatedAt}]}`. Lists only what search engines may index: non-anonymous posts, profiles shown to everyone and open referrals, all from active, verified members. Used by the web apps' `sitemap.xml`.
 - `GET /notifications/summary`: unread notification and private-message totals.
 
 Feed responses also include caller following state and the latest approved community note/source. Anonymous authors do not expose following state. The frontend uses UUIDs for mutations and server-provided counts; authentication stays in its HttpOnly cookie.

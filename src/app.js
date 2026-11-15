@@ -24,6 +24,7 @@ import { search } from "./routes/search.js";
 import { admin } from "./routes/admin.js";
 import { support } from "./routes/support.js";
 import { agent } from "./routes/agent.js";
+import { seo } from "./routes/seo.js";
 import { enforceVerification } from "./middleware/verification-gate.js";
 import { cacheResponses } from "./middleware/response-cache.js";
 export function createApp({ verifyGoogle } = {}) {
@@ -98,7 +99,7 @@ export function createApp({ verifyGoogle } = {}) {
   app.use("/api/v1", async (req, res, next) => {
     const publicRead =
       req.method === "GET" &&
-      /^(\/daily-reminder|\/search|\/posts(?:\/topics|\/topic-options|\/[a-zA-Z0-9-]+(?:\/comments)?)?|\/referrals|\/companies(?:\/[a-zA-Z0-9-]+)?|\/users(?:\/[a-zA-Z0-9_-]+(?:\/stats)?)?|\/insights(?:\/[-a-zA-Z0-9_]+)*)\/?$/.test(
+      /^(\/daily-reminder|\/seo\/sitemap|\/search|\/posts(?:\/topics|\/topic-options|\/[a-zA-Z0-9-]+(?:\/comments)?)?|\/referrals|\/companies(?:\/[a-zA-Z0-9-]+)?|\/users(?:\/[a-zA-Z0-9_-]+(?:\/stats)?)?|\/insights(?:\/[-a-zA-Z0-9_]+)*)\/?$/.test(
         req.path,
       );
     if (publicRead && !req.headers.authorization) {
@@ -114,6 +115,7 @@ export function createApp({ verifyGoogle } = {}) {
   });
   // Same answer for everyone, so a short shared cache removes repeat database work.
   app.use("/api/v1/insights", cacheResponses(60000));
+  app.use("/api/v1/seo", cacheResponses(900000), seo);
   app.use("/api/v1/posts/topic-options", cacheResponses(300000));
   app.use("/api/v1/daily-reminder", cacheResponses(300000));
   // One-time ticket for opening the WebSocket (see realtime.js).

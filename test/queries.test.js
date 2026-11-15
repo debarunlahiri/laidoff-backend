@@ -153,3 +153,20 @@ test("referral filters and sorts bind every value and whitelist ordering", () =>
   assert.ok(unknown.sql.includes("ORDER BY r.created_at DESC"));
   assert.ok(!unknown.sql.includes("DROP"));
 });
+
+test("sitemap queries only list content a signed-out visitor may index", async () => {
+  const { seoQueries } = await import("../src/queries/seo.queries.js");
+  for (const sql of [
+    seoQueries.profiles(10),
+    seoQueries.posts(10),
+    seoQueries.referrals(10),
+  ]) {
+    assert.match(sql, /account_status='active'/);
+    assert.match(sql, /email_verified_at IS NOT NULL/);
+    assert.match(sql, /profile_visibility,'everyone'\)='everyone'/);
+  }
+  assert.match(seoQueries.posts(10), /is_anonymous=FALSE/);
+  assert.match(seoQueries.referrals(10), /referral_status='open'/);
+  assert.match(seoQueries.referrals(10), /referrals_visibility/);
+  assert.match(seoQueries.posts(7), /LIMIT 7$/);
+});
