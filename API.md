@@ -112,7 +112,7 @@ Lists include `own` and caller's `requestStatus`. Requests belong to an opportun
 | PUT    | `/notifications/read`         | Mark all read                                                                                 |
 | PUT    | `/notifications/:id/read`     | Mark one owned notification read                                                              |
 
-Message responses include `senderId`, `createdAt`, and, for history, `readAt`. Use senderId to determine outgoing bubbles. Poll the inbox/current conversation from the frontend with a cleanup/abort strategy; realtime delivery is not included. Sending a message creates the recipient's notification in the same transaction.
+Message responses include `senderId`, `createdAt`, and, for history, `readAt`. Use senderId to determine outgoing bubbles. Live delivery uses the WebSocket (see `POST /api/v1/ws-ticket`). Clients should poll the inbox/current conversation only as a fallback while the socket is down, no more often than every 60 seconds, with a cleanup/abort strategy. Sending a message creates the recipient's notification in the same transaction.
 
 ## Workforce insights
 
