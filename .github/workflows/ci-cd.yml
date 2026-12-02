@@ -1,0 +1,111 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: laidoff-ci-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Syntax, unit and integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: laidoffcircle
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: laidoffcircle
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U laidoffcircle -d laidoffcircle"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_NAME: laidoffcircle
+      DB_USER: laidoffcircle
+      DB_PASSWORD: ci-only-password
+      DB_SSL: "false"
+      LOGGING_ENABLED: "false"
+      VERIFICATION_REMINDERS_ENABLED: "false"
+      UPLOAD_DIR: ${{ runner.temp }}/laidoff-uploads
+      PRIVATE_UPLOAD_DIR: ${{ runner.temp }}/laidoff-private-uploads
+      LOG_OUTBOX_DIR: ${{ runner.temp }}/laidoff-log-outbox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Check JavaScript and deployment script syntax
+        run: |
+          find src scripts test deploy -type f \( -name '*.js' -o -name '*.cjs' \) -print0 | xargs -0 -n 1 node --check
+          bash -n scripts/deploy.sh
+      - run: npm test
+      - run: npm run db:migrate
+      - name: Integration tests including database logging
+        env:
+          LOGGING_ENABLED: "true"
+        run: node --test --test-concurrency=1 test/integration/*.test.js
+
+  deploy:
+    name: Deploy to AWS Lightsail
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the tested commit
+        run: |
+          git archive --format=tar.gz --output=release.tar.gz HEAD \
+            package.json package-lock.json .nvmrc src migrations scripts deploy
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          SSH_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          SSH_USER: ${{ secrets.LIGHTSAIL_USER }}
+          SSH_KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
+        run: |
+          for name in SSH_KEY SSH_HOST SSH_USER SSH_KNOWN_HOSTS; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing $name. Configure the LIGHTSAIL_* secrets in this repository or its production environment."
+              exit 1
+            fi
+          done
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+      - name: Upload and deploy
+        env:
+          SSH_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          SSH_USER: ${{ secrets.LIGHTSAIL_USER }}
+          RELEASE_ID: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          SSH_OPTIONS=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+          ssh "${SSH_OPTIONS[@]}" "$SSH_USER@$SSH_HOST" 'mkdir -p "$HOME/laidoff-backend/incoming"'
+          scp "${SSH_OPTIONS[@]}" release.tar.gz "$SSH_USER@$SSH_HOST:laidoff-backend/incoming/$RELEASE_ID.tar.gz"
+          ssh "${SSH_OPTIONS[@]}" "$SSH_USER@$SSH_HOST" \
+            "bash -s -- '$RELEASE_ID'" < scripts/deploy.sh
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

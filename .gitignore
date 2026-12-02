@@ -35,3 +35,10 @@ Thumbs.db
 # Keys and backups
 *.pem
 *.bak
+
+# Server-side deployment state
+releases/
+incoming/
+current
+current.next
+.deploy.lock

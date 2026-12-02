@@ -74,6 +74,13 @@ Migrations are applied in filename order, tracked by checksum, and protected by 
 
 ## Production (AWS Lightsail, 24/7)
 
+GitHub Actions CI/CD is configured in `.github/workflows/ci-cd.yml`. It runs tests
+against PostgreSQL and deploys successful `main` commits to the same Lightsail
+instance as Splitease, using a separate directory, PM2 process and port `9090`.
+See [the deployment guide](deploy/README.md) for GitHub secrets, one-time server
+setup, persistent uploads and release rollback. Use that workflow for automated
+deployments; the commands below describe the older manual checkout setup.
+
 Don't run `nodemon` in production: it is a dev tool and dies with your SSH
 session. Run the server under PM2, which restarts it on crashes and after
 reboots.
