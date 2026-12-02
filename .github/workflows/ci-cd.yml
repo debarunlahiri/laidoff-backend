@@ -43,11 +43,13 @@ jobs:
       DB_SSL: "false"
       LOGGING_ENABLED: "false"
       VERIFICATION_REMINDERS_ENABLED: "false"
-      UPLOAD_DIR: ${{ runner.temp }}/laidoff-uploads
-      PRIVATE_UPLOAD_DIR: ${{ runner.temp }}/laidoff-private-uploads
-      LOG_OUTBOX_DIR: ${{ runner.temp }}/laidoff-log-outbox
     steps:
       - uses: actions/checkout@v4
+      - name: Configure temporary test directories
+        run: |
+          echo "UPLOAD_DIR=$RUNNER_TEMP/laidoff-uploads" >> "$GITHUB_ENV"
+          echo "PRIVATE_UPLOAD_DIR=$RUNNER_TEMP/laidoff-private-uploads" >> "$GITHUB_ENV"
+          echo "LOG_OUTBOX_DIR=$RUNNER_TEMP/laidoff-log-outbox" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
