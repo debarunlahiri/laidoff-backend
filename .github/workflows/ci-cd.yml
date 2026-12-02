@@ -25,11 +25,11 @@ jobs:
         env:
           POSTGRES_USER: laidoffcircle
           POSTGRES_PASSWORD: ci-only-password
-          POSTGRES_DB: laidoffcircle
+          POSTGRES_DB: laidoffcircle_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U laidoffcircle -d laidoffcircle"
+          --health-cmd "pg_isready -U laidoffcircle -d laidoffcircle_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -37,7 +37,7 @@ jobs:
       NODE_ENV: test
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
-      DB_NAME: laidoffcircle
+      DB_NAME: laidoffcircle_test
       DB_USER: laidoffcircle
       DB_PASSWORD: ci-only-password
       DB_SSL: "false"
