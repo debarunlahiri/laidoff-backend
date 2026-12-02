@@ -60,9 +60,21 @@ test("query builders reject unsafe identifiers and pagination", () => {
   );
 });
 
-test("report upsert binds category and reason", () => {
-  assert.equal((postQueries.upsertReport.match(/\?/g) ?? []).length, 5);
-  assert.ok(postQueries.upsertReport.includes("report_category"));
+test("report upserts bind category, reason and subcategory", () => {
+  for (const sql of [postQueries.upsertReport, postQueries.upsertCommentReport]) {
+    assert.equal((sql.match(/\?/g) ?? []).length, 6);
+    assert.match(
+      sql,
+      /report_category,report_reason,report_subcategory\) VALUES\(\?,\?,\?,\?,\?,\?\)/,
+    );
+    for (const column of [
+      "report_category",
+      "report_reason",
+      "report_subcategory",
+    ]) {
+      assert.ok(sql.includes(`${column}=EXCLUDED.${column}`));
+    }
+  }
 });
 
 test("author filters never expose anonymous posts and bind the author id", () => {
