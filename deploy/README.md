@@ -36,10 +36,13 @@ Add these secrets at repository level or inside that environment:
 | `LIGHTSAIL_HOST` | The same Lightsail hostname or IP used for Splitease |
 | `LIGHTSAIL_USER` | The same deployment user, usually `ubuntu` |
 | `LIGHTSAIL_SSH_KEY` | The complete private key, including BEGIN/END lines |
-| `LIGHTSAIL_KNOWN_HOSTS` | The server's verified SSH host-key entry for that exact hostname/IP |
+| `LIGHTSAIL_KNOWN_HOSTS` | Optional override for the pinned public host key in `deploy/ssh_known_hosts` |
 
 Secrets from the Splitease repository are not automatically available here. Copy
-the first three values to this repository. For `LIGHTSAIL_KNOWN_HOSTS`, obtain the
+the first three values to this repository. The workflow falls back to the public
+Ed25519 host key supplied for `65.2.206.215` in `deploy/ssh_known_hosts` when
+`LIGHTSAIL_KNOWN_HOSTS` is unavailable. For another host or a host-key rotation,
+update that file or set the override. Obtain the
 host-key entry from a trusted existing SSH configuration, or collect it with
 `ssh-keyscan -H YOUR_LIGHTSAIL_HOST` and verify its fingerprint using the Lightsail
 console before saving it. Deployment uses strict host-key checking.

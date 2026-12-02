@@ -86,7 +86,7 @@ jobs:
           SSH_USER: ${{ secrets.LIGHTSAIL_USER }}
           SSH_KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
         run: |
-          for name in SSH_KEY SSH_HOST SSH_USER SSH_KNOWN_HOSTS; do
+          for name in SSH_KEY SSH_HOST SSH_USER; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing $name. Configure the LIGHTSAIL_* secrets in this repository or its production environment."
               exit 1
@@ -95,7 +95,15 @@ jobs:
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            cp deploy/ssh_known_hosts ~/.ssh/known_hosts
+          fi
+          if ! ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts > /dev/null; then
+            echo "::error::No pinned host key for LIGHTSAIL_HOST. Set LIGHTSAIL_KNOWN_HOSTS or update deploy/ssh_known_hosts."
+            exit 1
+          fi
           chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
       - name: Upload and deploy
         env:
