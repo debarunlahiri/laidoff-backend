@@ -25,13 +25,18 @@ test.after(async () => {
 });
 async function register(name) {
   const email = `${randomUUID()}@example.test`;
-  const password = "integration-password-123";
+  const username = `itest_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
+  const password = "Cedar!Orbit7#Quartz";
   const response = await request(app)
     .post("/api/v1/auth/register")
-    .send({ name, email, password })
+    .send({ name, username, email, password })
     .expect(201);
   ids.push(response.body.user.id);
-  return { ...response.body, email, password };
+  // These workflows exercise signed-in writes using verified member fixtures.
+  await query("UPDATE users SET email_verified_at=utc_now() WHERE id=?", [
+    response.body.user.id,
+  ]);
+  return { ...response.body, email, password, username };
 }
 const as = (token) => ({ Authorization: `Bearer ${token}` });
 test("authenticated social workflow and authorization boundaries", async () => {
@@ -318,6 +323,7 @@ test("database logs correlate requests, redact secrets, preserve audits, and rep
     .post("/api/v1/auth/register")
     .send({
       name: "Duplicate",
+      username: `itest_${randomUUID().replaceAll("-", "").slice(0, 20)}`,
       email: account.email,
       password: account.password,
     })
@@ -400,7 +406,7 @@ test("database logs correlate requests, redact secrets, preserve audits, and rep
   assert.equal(replayed.length, 1);
 });
 
-test("Google provisioning, repeat login, collision protection, explicit linking, and suspension", async () => {
+test("Google provisioning, repeat login, same-email linking, explicit linking, and suspension", async () => {
   const email = `google-${randomUUID()}@example.test`;
   const identity = {
     firebaseUserId: randomUUID(),
@@ -453,10 +459,20 @@ test("Google provisioning, repeat login, collision protection, explicit linking,
     name: "Linked Account",
   };
   identities.set("google-link", linkIdentity);
-  await request(googleApp)
+  const automaticallyLinked = await request(googleApp)
     .post("/api/v1/auth/google")
     .send({ idToken: "google-link" })
-    .expect(409);
+    .expect(200);
+  assert.equal(automaticallyLinked.body.user.id, native.user.id);
+  const [nativeAccount] = await query(
+    "SELECT password_hash FROM users WHERE id=?",
+    [native.user.id],
+  );
+  assert.ok(nativeAccount.password_hash);
+  await request(googleApp)
+    .post("/api/v1/auth/login")
+    .send({ email: native.email, password: native.password })
+    .expect(200);
   await request(googleApp)
     .post("/api/v1/auth/google/link")
     .set(as(first.body.token))
