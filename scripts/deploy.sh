@@ -29,6 +29,8 @@ flock -w 600 9
 ARCHIVE="$APP_DIR/incoming/$RELEASE_ID.tar.gz"
 RELEASE_DIR="$APP_DIR/releases/$RELEASE_ID"
 PREVIOUS=""
+# Set when an older PM2 process exists: it is updated where it runs, never deleted.
+LEGACY_DIR=""
 
 [ -f "$APP_DIR/.env" ] || { echo "Create $APP_DIR/.env before deploying" >&2; exit 1; }
 [ -f "$ARCHIVE" ] || { echo "Release archive missing: $ARCHIVE" >&2; exit 1; }
@@ -41,8 +43,15 @@ if [ -L "$APP_DIR/current" ]; then
     PREVIOUS="$(readlink -f "$APP_DIR/current")"
     [ -f "$PREVIOUS/deploy/ecosystem.config.js" ] || { echo "Previous release is incomplete" >&2; exit 1; }
 elif pm2 describe "$APP_NAME" >/dev/null 2>&1; then
-    echo "An existing unmanaged $APP_NAME process exists. Follow the first-deployment instructions in deploy/README.md" >&2
-    exit 1
+    LEGACY_DIR="$(pm2 jlist | APP_NAME="$APP_NAME" node -e '
+      const out = require("fs").readFileSync(0, "utf8");
+      const list = JSON.parse(out.slice(out.search(/^\[(\{|\])/m)));
+      process.stdout.write(list.find((p) => p.name === process.env.APP_NAME)?.pm2_env.pm_cwd ?? "");
+    ')"
+    [ -f "$LEGACY_DIR/package.json" ] && [ -f "$LEGACY_DIR/src/server.js" ] || {
+        echo "Cannot find the app folder of the running $APP_NAME process: '$LEGACY_DIR'" >&2
+        exit 1
+    }
 fi
 
 mkdir "$RELEASE_DIR"
@@ -94,6 +103,45 @@ ready() {
     done
     return 1
 }
+
+# In-place update for the existing process. Replaced files are moved to a backup;
+# .env and uploads are not touched.
+CODE=(package.json package-lock.json .nvmrc src migrations scripts deploy node_modules)
+
+update_in_place() {
+    local backup="$APP_DIR/releases/backup-$RELEASE_ID" item
+    mkdir "$backup"
+    for item in "${CODE[@]}"; do
+        if [ -e "$LEGACY_DIR/$item" ]; then mv "$LEGACY_DIR/$item" "$backup/$item" || break; fi
+        cp -a "$RELEASE_DIR/$item" "$LEGACY_DIR/$item" || break
+    done
+    if [ "$item" = node_modules ] && [ -d "$LEGACY_DIR/node_modules" ] &&
+        pm2 restart "$APP_NAME" && ready; then
+        pm2 save
+        rm -f "$ARCHIVE"
+        echo "Deployed $RELEASE_ID into $LEGACY_DIR; previous code is in $backup"
+        return 0
+    fi
+
+    echo "Deployment failed; restoring the previous code" >&2
+    mkdir "$backup/failed"
+    for item in "${CODE[@]}"; do
+        [ -e "$backup/$item" ] || continue
+        if [ -e "$LEGACY_DIR/$item" ]; then mv "$LEGACY_DIR/$item" "$backup/failed/$item"; fi
+        mv "$backup/$item" "$LEGACY_DIR/$item"
+    done
+    if pm2 restart "$APP_NAME" && ready; then
+        echo "Previous application restored; database migrations remain applied" >&2
+    else
+        echo "Rollback needs attention. Check pm2 logs $APP_NAME" >&2
+    fi
+    return 1
+}
+
+if [ -n "$LEGACY_DIR" ]; then
+    update_in_place && exit 0
+    exit 1
+fi
 
 if activate "$RELEASE_DIR" && ready; then
     pm2 save

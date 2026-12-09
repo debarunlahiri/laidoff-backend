@@ -81,11 +81,12 @@ them for this app.
    If this is a new service, create a separate virtual host for its API domain,
    with HTTPS and WebSocket proxy support. Do not replace Splitease's site.
    Keep the application ports private behind the reverse proxy.
-7. If Laidoff already runs under the older `pm2 start npm` setup, finish CI and
-   server setup first, then remove **only** that legacy process with
-   `pm2 delete laidoff-backend` immediately before the first deployment. This
-   causes downtime until deployment completes. The script refuses to replace
-   an unmanaged process silently. Splitease keeps running.
+7. If Laidoff already runs under the older `pm2 start npm` setup, the process is
+   kept. The script updates the code in the folder it runs from, restarts it, and
+   moves the replaced files to `~/laidoff-backend/releases/backup-<release>`.
+   `.env` and uploads are not touched. A failed start restores the old code.
+   In this mode `current` is not used, so the Operations commands below that use
+   it do not apply; work from the process's own folder.
 
 Push this configuration to `main`, or select **Actions > CI/CD > Run workflow**
 on `main` after it has been pushed. Initial deployment starts the new process;
