@@ -41,7 +41,11 @@ export async function verifyGoogleIdentity(idToken) {
       );
     // The member sees a generic message; the real cause (bad/missing service
     // account credentials, wrong project, network) must be visible to operators.
-    console.error("[google-auth] verify failed:", error.code ?? error.name, error.message);
+    console.error(
+      "[google-auth] verify failed:",
+      error.code ?? error.name,
+      error.message,
+    );
     applicationLog(
       "error",
       "auth.google.verify_failed",

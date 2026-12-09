@@ -1,5 +1,3 @@
-import { Router } from "express";
-import express from "express";
 import { createHash, randomUUID } from "node:crypto";
 import { rateLimit } from "express-rate-limit";
 import { z, ZodError } from "zod";
@@ -15,12 +13,7 @@ import { yearlyInsights } from "../services/workforce-insights.js";
 import { logContext } from "../utils/log-context.js";
 import { paging } from "../utils/http.js";
 import { tokenHash } from "../utils/security.js";
-import { topics } from "./posts.js";
-
-// Public API for trusted AI agents (docs: AGENT_API.md). An agent authenticates
-// with an API key (see scripts/agent-key.js) and acts as the one member account
-// that key belongs to, normally the official "LaidOff News" account.
-export const agent = Router();
+import { topics } from "./posts.controller.js";
 
 export class AgentError extends Error {
   constructor(status, code, message, extra = {}) {
@@ -33,18 +26,24 @@ export class AgentError extends Error {
 
 // ---- Request validation ----
 export const keyPattern = /^lak_[A-Za-z0-9_-]{43}$/;
+
 const idempotencyPattern = /^[\x21-\x7e]{1,200}$/;
+
 const maxPostText = 5000;
+
 const company = {
   companyId: z.uuid().nullable().default(null),
   company: z.string().trim().min(1).max(160).optional(),
 };
+
 export const postBody = z.strictObject({
   text: z.string().trim().min(1).max(maxPostText),
   topic: z.enum(topics).default("General discussion"),
   ...company,
 });
+
 const count = z.number().int().nonnegative().max(10000000);
+
 export const reportBody = z
   .strictObject({
     ...company,
@@ -67,16 +66,17 @@ export const reportBody = z
     message: "Send companyId or company (a name)",
     path: ["company"],
   });
+
 const listQuery = paging.extend({
   search: z.string().trim().max(160).default(""),
 });
 
-// ---- Description (no key needed) ----
-agent.use((_req, res, next) => {
+export const disableCaching = (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
-});
-agent.get("/", (req, res) => {
+};
+
+export const getAgent = (req, res) => {
   res.json({
     name: "LaidOffCircle agent API",
     version: "v1",
@@ -97,10 +97,9 @@ agent.get("/", (req, res) => {
       { method: "POST", path: "/insights/reports" },
     ],
   });
-});
+};
 
-// ---- Authentication ----
-agent.use(async (req, _res, next) => {
+export const authenticateAgent = async (req, _res, next) => {
   const bearer = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
   const given = (bearer ?? req.headers["x-api-key"] ?? "").toString().trim();
   const unauthorized = new AgentError(
@@ -117,26 +116,26 @@ agent.use(async (req, _res, next) => {
   if (context) context.userId = key.userId;
   await query(agentQueries.touchKey, [key.id]).catch(() => undefined);
   next();
-});
-agent.use(express.json({ limit: "32kb" }));
+};
 
-// ---- Reads ----
-agent.get("/topics", (_req, res) => res.json({ topics }));
-agent.get("/companies", async (req, res) => {
+export const getTopics = (_req, res) => res.json({ topics });
+
+export const getCompanies = async (req, res) => {
   const { limit, offset, search } = listQuery.parse(req.query);
   const companies = await query(
     peopleQueries.searchCompanies({ limit, offset }),
     [`%${escapeLike(search)}%`],
   );
   res.json({ companies });
-});
-agent.get("/insights", async (req, res) => {
+};
+
+export const getInsights = async (req, res) => {
   res.json(await yearlyInsights(req.query.year));
-});
+};
 
 // ---- Writes ----
 // At most `writes_per_hour` (set per key) successful or replayed writes an hour.
-const writeLimit = rateLimit({
+export const writeLimit = rateLimit({
   windowMs: 3600000,
   limit: (req) => req.agent.writesPerHour,
   keyGenerator: (req) => req.agent.id,
@@ -156,7 +155,9 @@ const writeLimit = rateLimit({
     });
   },
 });
+
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+
 function idempotencyKey(req) {
   const value = req.headers["idempotency-key"];
   if (value === undefined) return null;
@@ -168,6 +169,7 @@ function idempotencyKey(req) {
     );
   return value;
 }
+
 // Runs `perform` once per idempotency key. A retry with the same key and body
 // replays the first answer; the same key with a different body is refused.
 async function writeOnce(req, res, route, body, perform) {
@@ -204,6 +206,7 @@ async function writeOnce(req, res, route, body, perform) {
   if (result.replay) res.set("Idempotent-Replay", "true");
   res.status(result.status).json(result.body);
 }
+
 // Finds the company by id or by name (case-insensitive), creating it by name
 // when it does not exist yet.
 async function resolveCompany(body, userId, c) {
@@ -232,7 +235,7 @@ async function resolveCompany(body, userId, c) {
   return { id: found.id, name: found.name };
 }
 
-agent.post("/posts", writeLimit, async (req, res) => {
+export const createPosts = async (req, res) => {
   const body = postBody.parse(req.body);
   await writeOnce(req, res, "posts", body, async (c) => {
     const target = await resolveCompany(body, req.agent.userId, c);
@@ -260,9 +263,9 @@ agent.post("/posts", writeLimit, async (req, res) => {
       author: { id: req.agent.userId, name: req.agent.authorName },
     };
   });
-});
+};
 
-agent.post("/insights/reports", writeLimit, async (req, res) => {
+export const createInsightsReports = async (req, res) => {
   const body = reportBody.parse(req.body);
   await writeOnce(req, res, "reports", body, async (c) => {
     const target = await resolveCompany(body, req.agent.userId, c);
@@ -306,18 +309,17 @@ agent.post("/insights/reports", writeLimit, async (req, res) => {
     };
   });
   clearResponseCache("/insights");
-});
+};
 
-// ---- Errors: always { error: { code, message } } ----
-agent.use((_req, res) =>
+export const routeNotFound = (_req, res) =>
   res.status(404).json({
     error: {
       code: "NOT_FOUND",
       message: "Unknown endpoint or method. See GET /api/v1/agent.",
     },
-  }),
-);
-agent.use((error, _req, res, next) => {
+  });
+
+export const handleError = (error, _req, res, next) => {
   const fail = (status, code, message, extra = {}) =>
     res.status(status).json({ error: { code, message, ...extra } });
   if (error instanceof AgentError)
@@ -331,4 +333,4 @@ agent.use((error, _req, res, next) => {
   if (error.type === "entity.too.large")
     return fail(413, "TOO_LARGE", "The request body is too large.");
   next(error);
-});
+};

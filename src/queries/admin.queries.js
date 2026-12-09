@@ -32,4 +32,19 @@ export const adminQueries = {
   updateUser: (assignments) =>
     `UPDATE users SET ${assignments.join(",")} WHERE id=?`,
   userEmail: "SELECT email,full_name AS name FROM users WHERE id=?",
+  logStatusEquals: "status=?",
+  recipientMatches: "recipient ILIKE ?",
+  whereClause: (conditions) => `WHERE ${conditions.join(" AND ")}`,
+  userSearchFilter: "(email ILIKE ? OR full_name ILIKE ?)",
+  emailVerifiedAtPresent: "email_verified_at IS NOT NULL",
+  emailVerifiedAtMissing: "email_verified_at IS NULL",
+  accountStatusEquals: "account_status=?",
+  verifiedBadgeMissing: "verified_badge IS NULL",
+  verifiedBadgeEquals: "verified_badge=?",
+  fullNameEquals: "full_name=?",
+  emailVerifiedAtSetIfEmpty:
+    "email_verified_at=COALESCE(email_verified_at,utc_now())",
+  isAdminEquals: "is_admin=?",
+  reminderCountEquals: "verification_reminder_count=?",
+  deleteUser: "DELETE FROM users WHERE id=?",
 };

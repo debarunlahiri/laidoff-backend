@@ -39,4 +39,11 @@ export const referralQueries = {
   lockOwner: "SELECT user_id FROM referrals WHERE id=? FOR UPDATE",
   updateRequestDecision:
     "UPDATE referral_requests SET request_status=?,decision_at=utc_now(),decision_by_user_id=? WHERE referral_id=? AND user_id=?",
+  findReferralId: "SELECT id FROM referrals WHERE id=?",
+  insertShare:
+    "INSERT INTO referral_shares(referral_id,user_id) VALUES(?,?) ON CONFLICT DO NOTHING",
+  countShares:
+    "SELECT COUNT(*) AS shares FROM referral_shares WHERE referral_id=?",
+  findRequestFields:
+    'SELECT request_fields AS "requestFields" FROM referrals WHERE id=?',
 };

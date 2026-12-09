@@ -1,17 +1,17 @@
 import { clearResponseCache } from "../middleware/response-cache.js";
 import { insightQueries } from "../queries/insights.queries.js";
-import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { query } from "../db/db.js";
 import { page, mustExist } from "../utils/http.js";
 import { yearlyInsights } from "../services/workforce-insights.js";
-export const insights = Router();
+
 const source = z
   .url()
   .max(2048)
   .refine((v) => /^https?:\/\//.test(v));
-insights.post("/reports", async (req, res) => {
+
+export const createReports = async (req, res) => {
   const body = z
     .object({
       companyId: z.uuid(),
@@ -48,11 +48,13 @@ insights.post("/reports", async (req, res) => {
   ]);
   clearResponseCache("/insights");
   res.status(201).json({ id, status: "user_reported" });
-});
-insights.get("/", async (req, res) => {
+};
+
+export const getInsights = async (req, res) => {
   res.json(await yearlyInsights(req.query.year));
-});
-insights.get("/reports", async (req, res) => {
+};
+
+export const getReports = async (req, res) => {
   const { limit, offset } = page(req);
   res.json(await query(insightQueries.listReports({ limit, offset })));
-});
+};

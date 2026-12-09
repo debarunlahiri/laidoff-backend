@@ -4,7 +4,6 @@ import {
   buildReferralListQuery,
   referralSorts,
 } from "../queries/referral-list.queries.js";
-import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { query, transaction } from "../db/db.js";
@@ -20,8 +19,8 @@ import {
   parseJson,
   checkAnswers,
 } from "../utils/referral-fields.js";
-export const referrals = Router();
-referrals.get("/", async (req, res) => {
+
+export const getReferrals = async (req, res) => {
   const { limit, offset } = page(req);
   const filters = z
     .object({
@@ -60,7 +59,11 @@ referrals.get("/", async (req, res) => {
       !(await canView(req.user, filters.authorId, privacy.profile)) ||
       !(await canView(req.user, filters.authorId, privacy.referrals))
     )
-      throw new HttpError(403, "This member keeps their referrals private", "PRIVATE");
+      throw new HttpError(
+        403,
+        "This member keeps their referrals private",
+        "PRIVATE",
+      );
   }
   const referralQuery = buildReferralListQuery({
     filters,
@@ -75,14 +78,15 @@ referrals.get("/", async (req, res) => {
       requestFields: parseJson(row.requestFields, []),
     })),
   );
-});
+};
 
 // Resumes and similar files live outside the public uploads folder and are
 // only readable by their owner or the referrer they were sent to.
-const documentUpload = multer({
+export const documentUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 0 },
 });
+
 const documentTypes = [
   {
     ext: "pdf",
@@ -101,39 +105,37 @@ const documentTypes = [
     match: (b) => b.subarray(0, 4).toString("hex") === "d0cf11e0",
   },
 ];
-referrals.post(
-  "/documents",
-  documentUpload.single("document"),
-  async (req, res) => {
-    if (!req.file) throw new HttpError(400, "Attach a PDF or Word document");
-    const original = req.file.originalname.slice(0, 255);
-    const ext = path.extname(original).slice(1).toLowerCase();
-    const kind = documentTypes.find(
-      (t) => t.ext === ext && t.match(req.file.buffer),
-    );
-    if (!kind) throw new HttpError(400, "Upload a PDF, DOC or DOCX file");
-    const id = randomUUID();
-    const stored = `${id}.${kind.ext}`;
-    await mkdir(config.privateUploadDir, { recursive: true });
-    const target = path.join(config.privateUploadDir, stored);
-    await writeFile(target, req.file.buffer);
-    try {
-      await query(referralQueries.createDocument, [
-        id,
-        req.user.id,
-        stored,
-        original,
-        kind.mime,
-        req.file.size,
-      ]);
-    } catch (error) {
-      await unlink(target).catch(() => {});
-      throw error;
-    }
-    res.status(201).json({ id, name: original, size: req.file.size });
-  },
-);
-referrals.get("/documents/:docId", async (req, res) => {
+
+export const createDocuments = async (req, res) => {
+  if (!req.file) throw new HttpError(400, "Attach a PDF or Word document");
+  const original = req.file.originalname.slice(0, 255);
+  const ext = path.extname(original).slice(1).toLowerCase();
+  const kind = documentTypes.find(
+    (t) => t.ext === ext && t.match(req.file.buffer),
+  );
+  if (!kind) throw new HttpError(400, "Upload a PDF, DOC or DOCX file");
+  const id = randomUUID();
+  const stored = `${id}.${kind.ext}`;
+  await mkdir(config.privateUploadDir, { recursive: true });
+  const target = path.join(config.privateUploadDir, stored);
+  await writeFile(target, req.file.buffer);
+  try {
+    await query(referralQueries.createDocument, [
+      id,
+      req.user.id,
+      stored,
+      original,
+      kind.mime,
+      req.file.size,
+    ]);
+  } catch (error) {
+    await unlink(target).catch(() => {});
+    throw error;
+  }
+  res.status(201).json({ id, name: original, size: req.file.size });
+};
+
+export const getDocumentsByDocId = async (req, res) => {
   const [doc] = await query(referralQueries.findReadableDocument, [
     uuid(req.params.docId),
     req.user.id,
@@ -147,16 +149,21 @@ referrals.get("/documents/:docId", async (req, res) => {
     "Cache-Control": "private, no-store",
   });
   res.sendFile(path.join(config.privateUploadDir, doc.storedName));
-});
+};
+
 // Optional http(s) link; blank means none.
 const webLink = z
   .union([
     z.literal(""),
-    z.url().max(2048).refine((v) => /^https?:\/\//i.test(v), "Use an http(s) link"),
+    z
+      .url()
+      .max(2048)
+      .refine((v) => /^https?:\/\//i.test(v), "Use an http(s) link"),
   ])
   .default("")
   .transform((v) => v || null);
-referrals.post("/", async (req, res) => {
+
+export const createReferrals = async (req, res) => {
   const body = z
     .object({
       companyId: z.uuid(),
@@ -193,8 +200,9 @@ referrals.post("/", async (req, res) => {
     body.jobLink,
   ]);
   res.status(201).json({ id, ...body });
-});
-referrals.patch("/:id", async (req, res) => {
+};
+
+export const updateReferralsById = async (req, res) => {
   const { status } = z
     .object({ status: z.enum(["open", "closed"]) })
     .parse(req.body);
@@ -207,23 +215,21 @@ referrals.patch("/:id", async (req, res) => {
   if (!result.affectedRows)
     throw new HttpError(404, "Referral not found or not owned by you");
   res.json({ status });
-});
-referrals.put("/:id/share", async (req, res) => {
-  const [found] = await query("SELECT id FROM referrals WHERE id=?", [
+};
+
+export const putReferralsByIdShare = async (req, res) => {
+  const [found] = await query(referralQueries.findReferralId, [
     uuid(req.params.id),
   ]);
   if (!found) throw new HttpError(404, "Referral not found");
-  await query(
-    "INSERT INTO referral_shares(referral_id,user_id) VALUES(?,?) ON CONFLICT DO NOTHING",
-    [req.params.id, req.user.id],
-  );
-  const [{ shares }] = await query(
-    "SELECT COUNT(*) AS shares FROM referral_shares WHERE referral_id=?",
-    [req.params.id],
-  );
+  await query(referralQueries.insertShare, [req.params.id, req.user.id]);
+  const [{ shares }] = await query(referralQueries.countShares, [
+    req.params.id,
+  ]);
   res.json({ shares });
-});
-referrals.delete("/:id", async (req, res) => {
+};
+
+export const deleteReferralsById = async (req, res) => {
   const result = await query(referralQueries.deleteReferral, [
     uuid(req.params.id),
     req.user.id,
@@ -231,8 +237,9 @@ referrals.delete("/:id", async (req, res) => {
   if (!result.affectedRows)
     throw new HttpError(404, "Referral not found or not owned by you");
   res.status(204).end();
-});
-referrals.post("/:id/requests", async (req, res) => {
+};
+
+export const createReferralsByIdRequests = async (req, res) => {
   const id = uuid(req.params.id);
   const { message, answers, documents } = z
     .object({
@@ -282,17 +289,17 @@ referrals.post("/:id/requests", async (req, res) => {
       );
   });
   res.status(201).json({ requested: true });
-});
-referrals.get("/:id/requests", async (req, res) => {
+};
+
+export const getReferralsByIdRequests = async (req, res) => {
   const { limit, offset } = page(req);
   const id = uuid(req.params.id);
   const [row] = await query(referralQueries.findOwner, [id]);
   if (!row || row.user_id !== req.user.id)
     throw new HttpError(404, "Referral not found");
-  const [{ requestFields }] = await query(
-    'SELECT request_fields AS "requestFields" FROM referrals WHERE id=?',
-    [id],
-  );
+  const [{ requestFields }] = await query(referralQueries.findRequestFields, [
+    id,
+  ]);
   const fields = parseJson(requestFields, []);
   const [requests, documents] = await Promise.all([
     query(referralQueries.listRequests({ limit, offset }), [id]),
@@ -336,8 +343,9 @@ referrals.get("/:id/requests", async (req, res) => {
       };
     }),
   );
-});
-referrals.patch("/:id/requests/:userId", async (req, res) => {
+};
+
+export const updateReferralsByIdRequestsByUserId = async (req, res) => {
   const { status } = z
     .object({ status: z.enum(["accepted", "declined"]) })
     .parse(req.body);
@@ -365,8 +373,9 @@ referrals.patch("/:id/requests/:userId", async (req, res) => {
     );
   });
   res.json({ status });
-});
-referrals.delete("/:id/requests", async (req, res) => {
+};
+
+export const deleteReferralsByIdRequests = async (req, res) => {
   const result = await query(referralQueries.withdrawRequest, [
     uuid(req.params.id),
     req.user.id,
@@ -374,9 +383,9 @@ referrals.delete("/:id/requests", async (req, res) => {
   if (!result.affectedRows)
     throw new HttpError(404, "No pending request to withdraw");
   res.status(204).end();
-});
-// Only people who asked for this referral can say whether it helped.
-referrals.put("/:id/feedback", async (req, res) => {
+};
+
+export const putReferralsByIdFeedback = async (req, res) => {
   const id = uuid(req.params.id);
   const { helpful } = z.object({ helpful: z.boolean() }).parse(req.body);
   const [referral] = await query(referralQueries.findOwner, [id]);
@@ -397,8 +406,9 @@ referrals.put("/:id/feedback", async (req, res) => {
     helpfulCount: Number(totals.helpfulCount ?? 0),
     notHelpfulCount: Number(totals.notHelpfulCount ?? 0),
   });
-});
-referrals.delete("/:id/feedback", async (req, res) => {
+};
+
+export const deleteReferralsByIdFeedback = async (req, res) => {
   const id = uuid(req.params.id);
   await query(referralQueries.deleteFeedback, [id, req.user.id]);
   const [totals] = await query(referralQueries.feedbackTotals, [id]);
@@ -407,4 +417,4 @@ referrals.delete("/:id/feedback", async (req, res) => {
     helpfulCount: Number(totals.helpfulCount ?? 0),
     notHelpfulCount: Number(totals.notHelpfulCount ?? 0),
   });
-});
+};

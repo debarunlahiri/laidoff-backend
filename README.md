@@ -174,11 +174,17 @@ Use the same host, port, and credentials as your test database. The tests cover 
 
 ## Structure
 
-- `src/routes/`: feature APIs and request validation.
-- `src/queries/`: named SQL statements and guarded query builders, organized by feature. Routes, authentication, logging, and scripts import SQL from these files; values remain bound parameters.
+Requests flow through `routes → controllers → services → queries`.
+
+- `src/routes/*.routes.js`: URL-to-handler mapping and per-route middleware. `auth` and `support` are router factories that still hold their handlers.
+- `src/controllers/*.controller.js`: request validation, handlers and responses.
+- `src/services/`: shared domain logic (email, realtime, privacy, authentication sessions).
+- `src/queries/*.queries.js`: named SQL statements and guarded query builders, organized by feature. SQL is not written inline elsewhere in the application; values remain bound parameters.
+- `src/templates/*.templates.js`: email layout, default wording and rendering.
+- `src/middleware/error-handler.js`: structured error responses.
 - `src/middleware/auth.js`, `src/utils/security.js`: session authentication and password/token handling.
 - `src/db/db.js`: database pool and transactions.
-- `src/app.js`: HTTP middleware, routing, and structured errors.
+- `src/app.js`: HTTP middleware and router mounting.
 - `migrations/`: versioned PostgreSQL schema.
 - `database/mysql-legacy/`: the former MySQL migrations, kept for reference and the data copy.
 - `scripts/`: migrations and optional fictional seed.

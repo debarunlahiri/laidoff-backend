@@ -74,4 +74,8 @@ export const peopleQueries = {
     "SELECT stored_file_name AS file FROM uploads WHERE id=? AND user_id=?",
   setProfileImage: "UPDATE users SET profile_image_url=? WHERE id=?",
   setCoverImage: "UPDATE users SET cover_image_url=? WHERE id=?",
+  findCompanyByName:
+    "SELECT id,company_name AS name FROM companies WHERE lower(company_name)=lower(?)",
+  insertCompany:
+    "INSERT INTO companies(id,company_name,website_url,industry_name,headquarters_location,created_by_user_id) VALUES(?,?,?,?,?,?)",
 };

@@ -1,7 +1,6 @@
 import { getPrivacy, canView } from "../services/privacy.js";
 import { postQueries } from "../queries/posts.queries.js";
 import { buildPostFeedQuery } from "../queries/post-feed.queries.js";
-import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { query, transaction } from "../db/db.js";
@@ -11,10 +10,10 @@ import { postImageQueries } from "../queries/post-images.queries.js";
 import { attachPostImages } from "../services/post-images.js";
 import { attachPolls } from "../services/post-polls.js";
 import { postPollQueries } from "../queries/post-polls.queries.js";
-export const posts = Router();
-posts.get("/topics", async (req, res) =>
-  res.json(await query(postQueries.trendingTopics, [req.user.id])),
-);
+
+export const getTopics = async (req, res) =>
+  res.json(await query(postQueries.trendingTopics, [req.user.id]));
+
 export const topics = [
   "Personal experience",
   "Offering referrals",
@@ -23,16 +22,18 @@ export const topics = [
   "Hiring",
   "General discussion",
 ];
-posts.get("/topic-options", (_req, res) => res.json(topics));
-// Report options are admin-managed (report_categories / report_subcategories).
-posts.get("/report-categories", async (_req, res) =>
-  res.json(await query(postQueries.reportOptions)),
-);
+
+export const getTopicOptions = (_req, res) => res.json(topics);
+
+export const getReportCategories = async (_req, res) =>
+  res.json(await query(postQueries.reportOptions));
+
 const reportBody = z.object({
   category: z.string().trim().min(1).max(40).default("other"),
   subcategory: z.string().trim().max(40).nullish(),
   reason: z.string().trim().max(1000).default(""),
 });
+
 async function reportChoice(body) {
   const options = await query(postQueries.reportOptions);
   const category = options.find((c) => c.value === body.category);
@@ -50,6 +51,7 @@ async function reportChoice(body) {
     label: sub ? `${category.label}: ${sub.label}` : category.label,
   };
 }
+
 const postSchema = z
   .object({
     // Text may be empty when the post is photos only.
@@ -90,12 +92,14 @@ const postSchema = z
         post.poll.options.length,
     { message: "Poll options must be different from each other" },
   );
-async function author(postId, connection) {
+
+export async function author(postId, connection) {
   const [p] = await query(postQueries.findAuthor, [uuid(postId)], connection);
   if (!p) throw new HttpError(404, "Post not found");
   return p;
 }
-posts.get("/", async (req, res) => {
+
+export const getPosts = async (req, res) => {
   const { limit, offset } = page(req);
   const filters = z
     .object({
@@ -122,8 +126,9 @@ posts.get("/", async (req, res) => {
   });
   const rows = await query(feedQuery.sql, feedQuery.params);
   res.json(await attachPolls(await attachPostImages(rows), req.user.id));
-});
-posts.get("/:id/engagement", async (req, res) => {
+};
+
+export const getPostsByIdEngagement = async (req, res) => {
   await author(req.params.id);
   const { type } = z
     .object({
@@ -146,13 +151,15 @@ posts.get("/:id/engagement", async (req, res) => {
       req.params.id,
     ]),
   );
-});
+};
+
 function deviceType(userAgent = "") {
   if (/ipad|tablet/i.test(userAgent)) return "tablet";
   if (/mobi|iphone|android/i.test(userAgent)) return "mobile";
   return "desktop";
 }
-posts.post("/:id/view", async (req, res) => {
+
+export const createPostsByIdView = async (req, res) => {
   const { source } = z
     .object({ source: z.enum(["detail", "feed"]).default("detail") })
     .parse(req.body ?? {});
@@ -167,14 +174,16 @@ posts.post("/:id/view", async (req, res) => {
     ]);
   const [{ views }] = await query(postQueries.countViews, [req.params.id]);
   res.json({ views });
-});
-posts.put("/:id/share", async (req, res) => {
+};
+
+export const putPostsByIdShare = async (req, res) => {
   await author(req.params.id);
   await query(postQueries.addShare, [req.params.id, req.user.id]);
   const [{ shares }] = await query(postQueries.countShares, [req.params.id]);
   res.json({ shares });
-});
-posts.get("/:id", async (req, res) => {
+};
+
+export const getPostsById = async (req, res) => {
   const postId = uuid(req.params.id);
   const feedQuery = buildPostFeedQuery({
     filters: { id: postId, tab: "all", sort: "latest" },
@@ -186,14 +195,16 @@ posts.get("/:id", async (req, res) => {
   if (!rows.length) throw new HttpError(404, "Post not found");
   const [post] = await attachPolls(await attachPostImages(rows), req.user.id);
   res.json(post);
-});
-posts.post("/", async (req, res) => {
+};
+
+export const createPosts = async (req, res) => {
   const body = postSchema.parse(req.body);
   if (body.companyId) await mustExist(query, "companies", body.companyId);
   const quoted = body.quotedPostId
     ? (await query(postQueries.findAuthor, [body.quotedPostId]))[0]
     : null;
-  if (body.quotedPostId && !quoted) throw new HttpError(404, "The post you are quoting no longer exists");
+  if (body.quotedPostId && !quoted)
+    throw new HttpError(404, "The post you are quoting no longer exists");
   const uploadIds = [
     ...new Set([...(body.uploadId ? [body.uploadId] : []), ...body.uploadIds]),
   ].slice(0, 6);
@@ -255,10 +266,9 @@ posts.post("/", async (req, res) => {
     }
   });
   res.status(201).json({ id, ...body, uploadIds });
-});
-// Vote (or change your vote) while the poll is open. Single-choice polls take
-// exactly one option; multiple-choice polls take one or more.
-posts.put("/:id/poll/vote", async (req, res) => {
+};
+
+export const putPostsByIdPollVote = async (req, res) => {
   const id = uuid(req.params.id);
   const { optionIds } = z
     .object({ optionIds: z.array(z.uuid()).min(1).max(6) })
@@ -282,8 +292,9 @@ posts.put("/:id/poll/vote", async (req, res) => {
   });
   const [row] = await attachPolls([{ id }], req.user.id);
   res.json(row.poll);
-});
-posts.delete("/:id/poll/vote", async (req, res) => {
+};
+
+export const deletePostsByIdPollVote = async (req, res) => {
   const id = uuid(req.params.id);
   await transaction(async (c) => {
     await author(id, c);
@@ -294,9 +305,9 @@ posts.delete("/:id/poll/vote", async (req, res) => {
   });
   const [row] = await attachPolls([{ id }], req.user.id);
   res.json(row.poll);
-});
-// Authors can fix their own post. The "edited" marker is only set when something changed.
-posts.patch("/:id", async (req, res) => {
+};
+
+export const updatePostsById = async (req, res) => {
   const id = uuid(req.params.id);
   const body = z
     .strictObject({
@@ -309,10 +320,7 @@ posts.patch("/:id", async (req, res) => {
   if (!post) throw new HttpError(404, "Post not found");
   if (post.user_id !== req.user.id)
     throw new HttpError(403, "Only the author can edit this post");
-  const [{ images }] = await query(
-    "SELECT count(*)::int AS images FROM post_images WHERE post_id=?",
-    [id],
-  );
+  const [{ images }] = await query(postQueries.countPostImages, [id]);
   if (!body.text && !images && !post.uploadId)
     throw new HttpError(400, "Write something or keep a photo");
   const topic = body.topic ?? post.topic;
@@ -326,15 +334,17 @@ posts.patch("/:id", async (req, res) => {
   if (changed)
     await query(postQueries.updatePost, [body.text, topic, companyId, id]);
   res.json({ id, edited: changed });
-});
-posts.delete("/:id", async (req, res) => {
+};
+
+export const deletePostsById = async (req, res) => {
   const p = await author(req.params.id);
   if (p.user_id !== req.user.id)
     throw new HttpError(403, "Only the author can delete");
   await query(postQueries.deletePost, [req.params.id]);
   res.status(204).end();
-});
-posts.put("/:id/reaction", async (req, res) => {
+};
+
+export const putPostsByIdReaction = async (req, res) => {
   const { reaction } = z
     .object({ reaction: z.enum(["like", "dislike"]) })
     .parse(req.body);
@@ -361,37 +371,19 @@ posts.put("/:id/reaction", async (req, res) => {
       );
   });
   res.json({ reaction });
-});
-posts.delete("/:id/reaction", async (req, res) => {
+};
+
+export const deletePostsByIdReaction = async (req, res) => {
   await query(postQueries.deleteReaction, [uuid(req.params.id), req.user.id]);
   res.status(204).end();
-});
-for (const [route, table] of [
-  ["bookmark", "bookmarks"],
-  ["repost", "reposts"],
-  ["hide", "hidden_posts"],
-]) {
-  posts.put(`/:id/${route}`, async (req, res) => {
-    await author(req.params.id);
-    await query(postQueries.addPostAction({ table }), [
-      req.params.id,
-      req.user.id,
-    ]);
-    res.json({ active: true });
-  });
-  posts.delete(`/:id/${route}`, async (req, res) => {
-    await query(postQueries.removePostAction({ table }), [
-      uuid(req.params.id),
-      req.user.id,
-    ]);
-    res.status(204).end();
-  });
-}
-posts.delete("/hidden/all", async (req, res) => {
+};
+
+export const deleteHiddenAll = async (req, res) => {
   await query(postQueries.restoreHiddenPosts, [req.user.id]);
   res.status(204).end();
-});
-posts.get("/:id/comments", async (req, res) => {
+};
+
+export const getPostsByIdComments = async (req, res) => {
   await author(req.params.id);
   const { limit, offset } = page(req);
   const { sort, filter } = z
@@ -426,9 +418,12 @@ posts.get("/:id/comments", async (req, res) => {
         .map(withMedia),
     })),
   );
-});
-posts.patch("/:id/comments/:commentId", async (req, res) => {
-  const body = z.strictObject({ text: z.string().trim().max(5000) }).parse(req.body);
+};
+
+export const updatePostsByIdCommentsByCommentId = async (req, res) => {
+  const body = z
+    .strictObject({ text: z.string().trim().max(5000) })
+    .parse(req.body);
   const [comment] = await query(postQueries.findCommentForEdit, [
     uuid(req.params.commentId),
     uuid(req.params.id),
@@ -439,10 +434,12 @@ posts.patch("/:id/comments/:commentId", async (req, res) => {
   if (!body.text && !comment.uploadId)
     throw new HttpError(400, "A comment needs some text or its photo");
   const changed = body.text !== comment.text;
-  if (changed) await query(postQueries.updateComment, [body.text, req.params.commentId]);
+  if (changed)
+    await query(postQueries.updateComment, [body.text, req.params.commentId]);
   res.json({ id: req.params.commentId, edited: changed });
-});
-posts.post("/:id/comments", async (req, res) => {
+};
+
+export const createPostsByIdComments = async (req, res) => {
   const body = z
     .object({
       text: z.string().trim().max(5000).default(""),
@@ -507,8 +504,9 @@ posts.post("/:id/comments", async (req, res) => {
     );
   });
   res.status(201).json({ id, ...body });
-});
-posts.put("/:id/comments/:commentId/reaction", async (req, res) => {
+};
+
+export const putPostsByIdCommentsByCommentIdReaction = async (req, res) => {
   const { reaction } = z
     .object({ reaction: z.enum(["like", "dislike"]) })
     .parse(req.body);
@@ -523,15 +521,17 @@ posts.put("/:id/comments/:commentId/reaction", async (req, res) => {
     reaction,
   ]);
   res.json({ reaction });
-});
-posts.delete("/:id/comments/:commentId/reaction", async (req, res) => {
+};
+
+export const deletePostsByIdCommentsByCommentIdReaction = async (req, res) => {
   await query(postQueries.deleteCommentReaction, [
     uuid(req.params.commentId),
     req.user.id,
   ]);
   res.status(204).end();
-});
-posts.post("/:id/comments/:commentId/reports", async (req, res) => {
+};
+
+export const createPostsByIdCommentsByCommentIdReports = async (req, res) => {
   const body = reportBody.parse(req.body);
   const [comment] = await query(postQueries.findCommentAuthor, [
     uuid(req.params.commentId),
@@ -550,8 +550,9 @@ posts.post("/:id/comments/:commentId/reports", async (req, res) => {
     choice.subcategory,
   ]);
   res.status(201).json({ status: "pending" });
-});
-posts.get("/:id/notes", async (req, res) => {
+};
+
+export const getPostsByIdNotes = async (req, res) => {
   await author(req.params.id);
   const { limit, offset } = page(req);
   res.json(
@@ -560,8 +561,9 @@ posts.get("/:id/notes", async (req, res) => {
       req.user.id,
     ]),
   );
-});
-posts.post("/:id/notes", async (req, res) => {
+};
+
+export const createPostsByIdNotes = async (req, res) => {
   const body = z
     .object({
       text: text(5000),
@@ -581,8 +583,9 @@ posts.post("/:id/notes", async (req, res) => {
     body.sourceUrl,
   ]);
   res.status(201).json({ id, status: "pending" });
-});
-posts.post("/:id/reports", async (req, res) => {
+};
+
+export const createPostsByIdReports = async (req, res) => {
   const body = reportBody.parse(req.body);
   const post = await author(req.params.id);
   if (post.user_id === req.user.id)
@@ -597,4 +600,21 @@ posts.post("/:id/reports", async (req, res) => {
     choice.subcategory,
   ]);
   res.status(201).json({ status: "pending" });
-});
+};
+
+export const addPostAction = (table) => async (req, res) => {
+  await author(req.params.id);
+  await query(postQueries.addPostAction({ table }), [
+    req.params.id,
+    req.user.id,
+  ]);
+  res.json({ active: true });
+};
+
+export const removePostAction = (table) => async (req, res) => {
+  await query(postQueries.removePostAction({ table }), [
+    uuid(req.params.id),
+    req.user.id,
+  ]);
+  res.status(204).end();
+};

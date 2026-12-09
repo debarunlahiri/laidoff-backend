@@ -1,5 +1,4 @@
 import { uploadQueries } from "../queries/uploads.queries.js";
-import { Router } from "express";
 import multer from "multer";
 import sharp from "sharp";
 import { randomUUID, createHash } from "node:crypto";
@@ -8,12 +7,13 @@ import path from "node:path";
 import { query } from "../db/db.js";
 import { config } from "../config/config.js";
 import { HttpError } from "../utils/http.js";
-export const uploads = Router();
-const upload = multer({
+
+export const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 0 },
 });
-uploads.post("/", upload.single("photo"), async (req, res) => {
+
+export const createUploads = async (req, res) => {
   if (!req.file) throw new HttpError(400, "Attach a photo");
   const id = randomUUID();
   const filename = `${id}.webp`;
@@ -64,4 +64,4 @@ uploads.post("/", upload.single("photo"), async (req, res) => {
     throw error;
   }
   res.status(201).json({ id, url: `/uploads/${filename}` });
-});
+};

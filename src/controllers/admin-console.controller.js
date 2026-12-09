@@ -1,11 +1,9 @@
-import { Router } from "express";
 import { z } from "zod";
 import os from "node:os";
 import { query } from "../db/db.js";
 import { HttpError, page, text, uuid } from "../utils/http.js";
 import { escapeLike } from "../queries/query-guards.js";
-import { topics } from "./posts.js";
-import { adminManage } from "./admin-manage.js";
+import { topics } from "./posts.controller.js";
 import { emailConfigured, sendMail } from "../services/email.js";
 import {
   renderPasswordChangedEmail,
@@ -19,19 +17,14 @@ import { agentQueries } from "../queries/agent.queries.js";
 import { hashPassword, newToken, tokenHash } from "../utils/security.js";
 import { passwordProblem } from "../utils/password-strength.js";
 
-// Mounted behind the administrator check in admin.js. Every mutation here is
-// also written to audit_logs by the request-logging middleware.
-export const adminConsole = Router();
-// Create / catalog endpoints. Registered first so static paths such as
-// /posts/bulk-delete-style routes never fall into a `:id` handler.
-adminConsole.use(adminManage);
 const like = (value) => `%${escapeLike(value.trim())}%`;
+
 const where = (conditions) =>
-  conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  conditions.length ? sql.whereClause(conditions) : "";
+
 const delta = ([row]) => ({ current: row.current, previous: row.previous });
 
-// ---------- Dashboard ----------
-adminConsole.get("/analytics", async (req, res) => {
+export const getAnalytics = async (req, res) => {
   const { days } = z
     .object({ days: z.coerce.number().int().min(7).max(90).default(30) })
     .parse(req.query);
@@ -69,10 +62,9 @@ adminConsole.get("/analytics", async (req, res) => {
     })),
     topTopics: await query(sql.topTopics, [days]),
   });
-});
+};
 
-// ---------- System health ----------
-adminConsole.get("/system", async (_req, res) => {
+export const getSystem = async (_req, res) => {
   const [api] = await query(sql.apiHealth);
   const [db] = await query(sql.dbFailures);
   res.json({
@@ -89,23 +81,24 @@ adminConsole.get("/system", async (_req, res) => {
     },
     smtpConfigured: emailConfigured(),
   });
-});
+};
 
-// ---------- Users ----------
-adminConsole.get("/users/:id", async (req, res) => {
+export const getUsersById = async (req, res) => {
   const id = uuid(req.params.id);
   const [user] = await query(sql.userDetail, [id]);
   if (!user) throw new HttpError(404, "User not found");
   res.json({ ...user, recentPosts: await query(sql.userPosts, [id]) });
-});
-adminConsole.post("/users/:id/revoke-sessions", async (req, res) => {
+};
+
+export const createUsersByIdRevokeSessions = async (req, res) => {
   const id = uuid(req.params.id);
   if (id === req.user.id)
     throw new HttpError(400, "Use Sign out to end your own session");
   const result = await query(sql.revokeSessions, [id]);
   res.json({ revoked: result.affectedRows ?? 0 });
-});
-adminConsole.post("/users/:id/set-password", async (req, res) => {
+};
+
+export const createUsersByIdSetPassword = async (req, res) => {
   const id = uuid(req.params.id);
   if (id === req.user.id)
     throw new HttpError(
@@ -148,15 +141,13 @@ adminConsole.post("/users/:id/set-password", async (req, res) => {
     userId: id,
   });
   res.json({ updated: true, revoked: result.affectedRows ?? 0 });
-});
+};
 
-// ---------- Agent API keys (see AGENT_API.md) ----------
-// The key itself is returned once, on creation, as `apiKey` (redacted in logs);
-// only its hash is stored, so it can never be shown again.
-adminConsole.get("/agent-keys", async (_req, res) => {
+export const getAgentKeys = async (_req, res) => {
   res.json({ items: await query(agentQueries.listKeys) });
-});
-adminConsole.post("/agent-keys", async (req, res) => {
+};
+
+export const createAgentKeys = async (req, res) => {
   const b = z
     .strictObject({
       name: z.string().trim().min(1, "Give the key a name").max(80),
@@ -190,16 +181,16 @@ adminConsole.post("/agent-keys", async (req, res) => {
     writesPerHour: b.writesPerHour,
     apiKey,
   });
-});
-adminConsole.post("/agent-keys/:id/revoke", async (req, res) => {
+};
+
+export const createAgentKeysByIdRevoke = async (req, res) => {
   const result = await query(agentQueries.revokeKey, [uuid(req.params.id)]);
   if (!result.affectedRows)
     throw new HttpError(404, "No active key with that id");
   res.json({ revoked: true });
-});
+};
 
-// ---------- Content ----------
-adminConsole.get("/posts", async (req, res) => {
+export const getPosts = async (req, res) => {
   const { limit, offset } = page(req);
   const f = z
     .object({
@@ -214,20 +205,14 @@ adminConsole.get("/posts", async (req, res) => {
   const conditions = [];
   const params = [];
   if (f.search?.trim()) {
-    conditions.push(
-      "(p.post_content ILIKE ? OR u.full_name ILIKE ? OR u.email ILIKE ?)",
-    );
+    conditions.push(sql.postSearchFilter);
     params.push(like(f.search), like(f.search), like(f.search));
   }
-  if (f.reported === "yes")
-    conditions.push("EXISTS (SELECT 1 FROM reports r WHERE r.post_id=p.id)");
+  if (f.reported === "yes") conditions.push(sql.hasReports);
   if (f.anonymous === "yes") conditions.push("p.is_anonymous=true");
-  if (f.poll === "yes")
-    conditions.push(
-      "EXISTS (SELECT 1 FROM post_polls pp WHERE pp.post_id=p.id)",
-    );
+  if (f.poll === "yes") conditions.push(sql.hasPostPolls);
   if (f.topic?.trim()) {
-    conditions.push("p.post_topic ILIKE ?");
+    conditions.push(sql.postTopicFilter);
     params.push(like(f.topic));
   }
   const w = where(conditions);
@@ -236,15 +221,17 @@ adminConsole.get("/posts", async (req, res) => {
     total,
     items: await query(sql.listPosts(w), [...params, limit, offset]),
   });
-});
-adminConsole.post("/posts/bulk-delete", async (req, res) => {
+};
+
+export const createPostsBulkDelete = async (req, res) => {
   const { ids } = z
     .strictObject({ ids: z.array(z.uuid()).min(1).max(100) })
     .parse(req.body);
   const result = await query(sql.deletePosts, [ids]);
   res.json({ deleted: result.affectedRows ?? 0 });
-});
-adminConsole.get("/posts/:id", async (req, res) => {
+};
+
+export const getPostsById = async (req, res) => {
   const id = uuid(req.params.id);
   const [post] = await query(sql.postDetail, [id]);
   if (!post) throw new HttpError(404, "Post not found");
@@ -253,7 +240,7 @@ adminConsole.get("/posts/:id", async (req, res) => {
     query(sql.postComments, [id]),
     query(sql.warningCount, [post.authorId]),
     query(sql.userWarnings, [post.authorId]),
-    query(sql.listPosts("WHERE p.id=?"), [id, 1, 0]),
+    query(sql.listPosts(sql.wherePostId), [id, 1, 0]),
   ]);
   res.json({
     ...post,
@@ -263,15 +250,17 @@ adminConsole.get("/posts/:id", async (req, res) => {
     warningCount: warned?.total ?? 0,
     warnings,
   });
-});
-adminConsole.patch("/posts/:id", async (req, res) => {
+};
+
+export const updatePostsById = async (req, res) => {
   const id = uuid(req.params.id);
   const body = z.strictObject({ topic: z.enum(topics) }).parse(req.body);
   const result = await query(sql.updatePostTopic, [body.topic, id]);
   if (!result.affectedRows) throw new HttpError(404, "Post not found");
   res.json({ id, topic: body.topic });
-});
-adminConsole.post("/posts/:id/reports/resolve", async (req, res) => {
+};
+
+export const createPostsByIdReportsResolve = async (req, res) => {
   const id = uuid(req.params.id);
   const body = z
     .strictObject({
@@ -286,9 +275,9 @@ adminConsole.post("/posts/:id/reports/resolve", async (req, res) => {
     id,
   ]);
   res.json({ updated: result.affectedRows ?? 0, status: body.status });
-});
-// Emails the author a friendly warning about this post (reason + optional note).
-adminConsole.post("/posts/:id/warn", async (req, res) => {
+};
+
+export const createPostsByIdWarn = async (req, res) => {
   const id = uuid(req.params.id);
   const body = z
     .strictObject({
@@ -328,20 +317,21 @@ adminConsole.post("/posts/:id/warn", async (req, res) => {
   ]);
   const [{ total }] = await query(sql.warningCount, [post.authorId]);
   res.json({ sent: true, warningCount: total });
-});
-adminConsole.delete("/comments/:id", async (req, res) => {
+};
+
+export const deleteCommentsById = async (req, res) => {
   const result = await query(sql.deleteComment, [uuid(req.params.id)]);
   if (!result.affectedRows) throw new HttpError(404, "Comment not found");
   res.status(204).end();
-});
-adminConsole.delete("/posts/:id", async (req, res) => {
+};
+
+export const deletePostsById = async (req, res) => {
   const result = await query(sql.deletePost, [uuid(req.params.id)]);
   if (!result.affectedRows) throw new HttpError(404, "Post not found");
   res.status(204).end();
-});
+};
 
-// ---------- Moderation queue ----------
-adminConsole.get("/reports", async (req, res) => {
+export const getReports = async (req, res) => {
   const { limit, offset } = page(req);
   const f = z
     .object({
@@ -356,7 +346,7 @@ adminConsole.get("/reports", async (req, res) => {
   if (f.status === "open")
     conditions.push("r.report_status IN ('pending','reviewing')");
   else if (f.status !== "all") {
-    conditions.push("r.report_status=?");
+    conditions.push(sql.reportStatusFilter);
     params.push(f.status);
   }
   const w = where(conditions);
@@ -366,8 +356,9 @@ adminConsole.get("/reports", async (req, res) => {
   );
   const list = f.kind === "post" ? sql.listPostReports : sql.listCommentReports;
   res.json({ total, items: await query(list(w), [...params, limit, offset]) });
-});
-adminConsole.patch("/reports/:kind/:id", async (req, res) => {
+};
+
+export const updateReportsByKindById = async (req, res) => {
   const kind = z.enum(["post", "comment"]).parse(req.params.kind);
   const id = uuid(req.params.id);
   const body = z
@@ -396,10 +387,9 @@ adminConsole.patch("/reports/:kind/:id", async (req, res) => {
       found.contentId,
     ]);
   res.json({ id, status: body.status, removed: Boolean(body.removeContent) });
-});
+};
 
-// ---------- Layoff report verification ----------
-adminConsole.get("/workforce", async (req, res) => {
+export const getWorkforce = async (req, res) => {
   const { limit, offset } = page(req);
   const f = z
     .object({
@@ -409,7 +399,7 @@ adminConsole.get("/workforce", async (req, res) => {
   const conditions = [];
   const params = [];
   if (f.status !== "all") {
-    conditions.push("w.verification_status=?");
+    conditions.push(sql.verificationStatusFilter);
     params.push(f.status);
   }
   const w = where(conditions);
@@ -418,8 +408,9 @@ adminConsole.get("/workforce", async (req, res) => {
     total,
     items: await query(sql.listWorkforce(w), [...params, limit, offset]),
   });
-});
-adminConsole.patch("/workforce/:id", async (req, res) => {
+};
+
+export const updateWorkforceById = async (req, res) => {
   const id = uuid(req.params.id);
   const body = z
     .strictObject({
@@ -437,10 +428,9 @@ adminConsole.patch("/workforce/:id", async (req, res) => {
   ]);
   if (!result.affectedRows) throw new HttpError(404, "Report not found");
   res.json({ id, status: body.status });
-});
+};
 
-// ---------- Hashtags ----------
-adminConsole.get("/hashtags", async (req, res) => {
+export const getHashtags = async (req, res) => {
   const { days } = z
     .object({ days: z.coerce.number().int().min(7).max(365).default(30) })
     .parse(req.query);
@@ -448,9 +438,7 @@ adminConsole.get("/hashtags", async (req, res) => {
     query(sql.topHashtags, [days, 50]),
     query(sql.allTimeHashtags, [50]),
   ]);
-  const catalog = await query(
-    `SELECT tag,emoji,icon_name AS "iconName",accent_color AS "accentColor",display_name AS "displayName",is_featured AS featured FROM hashtag_catalog`,
-  );
+  const catalog = await query(sql.listHashtagStyles);
   const meta = new Map(catalog.map((c) => [c.tag, c]));
   const decorate = (rows) =>
     rows.map((r) => ({ ...r, ...(meta.get(r.tag) ?? {}) }));
@@ -460,9 +448,9 @@ adminConsole.get("/hashtags", async (req, res) => {
     allTime: decorate(allTime),
     catalog,
   });
-});
+};
 
-adminConsole.get("/hashtags/:tag/posts", async (req, res) => {
+export const getHashtagsByTagPosts = async (req, res) => {
   const tag = z
     .string()
     .regex(/^[A-Za-z][A-Za-z0-9_]{1,49}$/)
@@ -483,29 +471,19 @@ adminConsole.get("/hashtags/:tag/posts", async (req, res) => {
   const conditions = ["p.post_content ~* ?"];
   const params = [pattern];
   if (f.search?.trim()) {
-    conditions.push("(p.post_content ILIKE ? OR u.full_name ILIKE ?)");
+    conditions.push(sql.hashtagPostSearchFilter);
     params.push(like(f.search), like(f.search));
   }
-  if (f.filter === "reported")
-    conditions.push("EXISTS (SELECT 1 FROM reports r WHERE r.post_id=p.id)");
+  if (f.filter === "reported") conditions.push(sql.hasReports);
   if (f.filter === "anonymous") conditions.push("p.is_anonymous=true");
-  if (f.filter === "poll")
-    conditions.push(
-      "EXISTS (SELECT 1 FROM post_polls pp WHERE pp.post_id=p.id)",
-    );
-  if (f.filter === "images")
-    conditions.push(
-      "EXISTS (SELECT 1 FROM post_images pi WHERE pi.post_id=p.id)",
-    );
+  if (f.filter === "poll") conditions.push(sql.hasPostPolls);
+  if (f.filter === "images") conditions.push(sql.hasPostImages);
   const order = {
-    newest: "p.created_at DESC",
-    oldest: "p.created_at ASC",
-    likes:
-      "(SELECT count(*) FROM reactions r WHERE r.post_id=p.id AND r.reaction_type='like') DESC, p.created_at DESC",
-    comments:
-      "(SELECT count(*) FROM comments cm WHERE cm.post_id=p.id) DESC, p.created_at DESC",
-    reports:
-      "(SELECT count(*) FROM reports r WHERE r.post_id=p.id) DESC, p.created_at DESC",
+    newest: sql.orderByCreatedAtDesc,
+    oldest: sql.orderByCreatedAtAsc,
+    likes: sql.orderByReactionsCount,
+    comments: sql.orderByCommentsCount,
+    reports: sql.orderByReportsCount,
   }[f.sort];
   const w = where(conditions);
   const [[stats], [{ total }], items] = await Promise.all([
@@ -514,10 +492,9 @@ adminConsole.get("/hashtags/:tag/posts", async (req, res) => {
     query(sql.listPosts(w, order), [...params, limit, offset]),
   ]);
   res.json({ tag: tag.toLowerCase(), stats, total, items });
-});
+};
 
-// ---------- Referrals (admin) ----------
-adminConsole.get("/referrals", async (req, res) => {
+export const getReferrals = async (req, res) => {
   const { limit, offset } = page(req);
   const f = z
     .object({
@@ -528,13 +505,11 @@ adminConsole.get("/referrals", async (req, res) => {
   const conditions = [];
   const params = [];
   if (f.search?.trim()) {
-    conditions.push(
-      "(r.job_title ILIKE ? OR c.company_name ILIKE ? OR u.full_name ILIKE ?)",
-    );
+    conditions.push(sql.referralSearchFilter);
     params.push(like(f.search), like(f.search), like(f.search));
   }
   if (f.status !== "all") {
-    conditions.push("r.referral_status=?");
+    conditions.push(sql.referralStatusFilter);
     params.push(f.status);
   }
   const w = where(conditions);
@@ -543,8 +518,9 @@ adminConsole.get("/referrals", async (req, res) => {
     total,
     items: await query(sql.listReferrals(w), [...params, limit, offset]),
   });
-});
-adminConsole.patch("/referrals/:id", async (req, res) => {
+};
+
+export const updateReferralsById = async (req, res) => {
   const id = uuid(req.params.id);
   const { status } = z
     .object({ status: z.enum(["open", "closed"]) })
@@ -553,10 +529,9 @@ adminConsole.patch("/referrals/:id", async (req, res) => {
   if (!result.rows?.length && !result.affectedRows)
     throw new HttpError(404, "Referral not found");
   res.json({ id, status });
-});
+};
 
-// ---------- Community notes ----------
-adminConsole.get("/notes", async (req, res) => {
+export const getNotes = async (req, res) => {
   const { limit, offset } = page(req);
   const f = z
     .object({
@@ -568,7 +543,7 @@ adminConsole.get("/notes", async (req, res) => {
   const conditions = [];
   const params = [];
   if (f.status !== "all") {
-    conditions.push("n.review_status=?");
+    conditions.push(sql.reviewStatusFilter);
     params.push(f.status);
   }
   const w = where(conditions);
@@ -577,8 +552,9 @@ adminConsole.get("/notes", async (req, res) => {
     total,
     items: await query(sql.listNotes(w), [...params, limit, offset]),
   });
-});
-adminConsole.patch("/notes/:id", async (req, res) => {
+};
+
+export const updateNotesById = async (req, res) => {
   const id = uuid(req.params.id);
   const body = z
     .strictObject({
@@ -595,10 +571,9 @@ adminConsole.patch("/notes/:id", async (req, res) => {
     id,
   ]);
   res.json({ id, status: body.status });
-});
+};
 
-// ---------- Audit trail ----------
-adminConsole.get("/audit", async (req, res) => {
+export const getAudit = async (req, res) => {
   const { limit, offset } = page(req);
   const f = z
     .object({
@@ -611,13 +586,11 @@ adminConsole.get("/audit", async (req, res) => {
   const conditions = [];
   const params = [];
   if (f.outcome !== "all") {
-    conditions.push("a.outcome=?");
+    conditions.push(sql.outcomeFilter);
     params.push(f.outcome);
   }
   if (f.search?.trim()) {
-    conditions.push(
-      "(a.action_name ILIKE ? OR a.resource_type ILIKE ? OR a.resource_identifier ILIKE ?)",
-    );
+    conditions.push(sql.auditSearchFilter);
     params.push(like(f.search), like(f.search), like(f.search));
   }
   const w = where(conditions);
@@ -626,4 +599,4 @@ adminConsole.get("/audit", async (req, res) => {
     total,
     items: await query(sql.listAudit(w), [...params, limit, offset]),
   });
-});
+};

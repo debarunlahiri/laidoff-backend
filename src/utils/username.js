@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { query } from "../db/db.js";
 import { HttpError } from "./http.js";
+import { usernameQueries } from "../queries/username.queries.js";
 
 // Stored lowercase; letters, digits and underscore only.
 export const usernameSchema = z
@@ -34,10 +35,10 @@ const reserved = new Set([
 
 export async function usernameProblem(username, exceptUserId = null) {
   if (reserved.has(username)) return "That username is reserved";
-  const rows = await query(
-    "SELECT id FROM users WHERE lower(username)=? AND id IS DISTINCT FROM ?",
-    [username, exceptUserId],
-  );
+  const rows = await query(usernameQueries.findOtherUserByUsername, [
+    username,
+    exceptUserId,
+  ]);
   return rows.length ? "That username is already taken" : null;
 }
 

@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { query } from "../db/db.js";
+import { privacyQueries } from "../queries/privacy.queries.js";
 
-export const visibilityLevels = ["everyone", "members", "connections", "only_me"];
+export const visibilityLevels = [
+  "everyone",
+  "members",
+  "connections",
+  "only_me",
+];
 const visibility = z.enum(visibilityLevels);
 
 // API key -> column. `connect` takes everyone | only_me only.
@@ -34,35 +40,27 @@ export const privacySchema = z
   .strict();
 
 export async function getPrivacy(userId, db) {
-  const [row] = await query(
-    "SELECT * FROM user_privacy WHERE user_id=?",
-    [userId],
-    db,
-  );
+  const [row] = await query(privacyQueries.findSettings, [userId], db);
   if (!row) return { ...defaultPrivacy };
-  return Object.fromEntries(
-    privacyKeys.map((key) => [key, row[columns[key]]]),
-  );
+  return Object.fromEntries(privacyKeys.map((key) => [key, row[columns[key]]]));
 }
 
 export async function savePrivacy(userId, patch) {
   const entries = Object.entries(patch);
   if (!entries.length) return getPrivacy(userId);
   const cols = entries.map(([key]) => columns[key]);
-  await query(
-    `INSERT INTO user_privacy(user_id,${cols.join(",")}) VALUES(?${",?".repeat(cols.length)})
-     ON CONFLICT (user_id) DO UPDATE SET ${cols.map((c) => `${c}=EXCLUDED.${c}`).join(",")},updated_at=utc_now()`,
-    [userId, ...entries.map(([, value]) => value)],
-  );
+  await query(privacyQueries.upsertSettings(cols), [
+    userId,
+    ...entries.map(([, value]) => value),
+  ]);
   return getPrivacy(userId);
 }
 
 export async function areConnected(a, b) {
   if (!a || !b) return false;
-  const rows = await query(
-    "SELECT 1 FROM connections WHERE participant_pair_key=? AND connection_status='accepted'",
-    [[a, b].sort().join(":")],
-  );
+  const rows = await query(privacyQueries.findAcceptedConnection, [
+    [a, b].sort().join(":"),
+  ]);
   return rows.length > 0;
 }
 

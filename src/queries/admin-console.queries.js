@@ -175,4 +175,31 @@ export const adminConsoleQueries = {
     FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_user_id ${where} ORDER BY a.occurred_at DESC LIMIT ? OFFSET ?`,
   countAudit: (where) =>
     `SELECT count(*)::int AS total FROM audit_logs a ${where}`,
+  whereClause: (conditions) => `WHERE ${conditions.join(" AND ")}`,
+  postSearchFilter:
+    "(p.post_content ILIKE ? OR u.full_name ILIKE ? OR u.email ILIKE ?)",
+  hasReports: "EXISTS (SELECT 1 FROM reports r WHERE r.post_id=p.id)",
+  hasPostPolls: "EXISTS (SELECT 1 FROM post_polls pp WHERE pp.post_id=p.id)",
+  postTopicFilter: "p.post_topic ILIKE ?",
+  wherePostId: "WHERE p.id=?",
+  reportStatusFilter: "r.report_status=?",
+  verificationStatusFilter: "w.verification_status=?",
+  listHashtagStyles: `SELECT tag,emoji,icon_name AS "iconName",accent_color AS "accentColor",display_name AS "displayName",is_featured AS featured FROM hashtag_catalog`,
+  hashtagPostSearchFilter: "(p.post_content ILIKE ? OR u.full_name ILIKE ?)",
+  hasPostImages: "EXISTS (SELECT 1 FROM post_images pi WHERE pi.post_id=p.id)",
+  orderByCreatedAtDesc: "p.created_at DESC",
+  orderByCreatedAtAsc: "p.created_at ASC",
+  orderByReactionsCount:
+    "(SELECT count(*) FROM reactions r WHERE r.post_id=p.id AND r.reaction_type='like') DESC, p.created_at DESC",
+  orderByCommentsCount:
+    "(SELECT count(*) FROM comments cm WHERE cm.post_id=p.id) DESC, p.created_at DESC",
+  orderByReportsCount:
+    "(SELECT count(*) FROM reports r WHERE r.post_id=p.id) DESC, p.created_at DESC",
+  referralSearchFilter:
+    "(r.job_title ILIKE ? OR c.company_name ILIKE ? OR u.full_name ILIKE ?)",
+  referralStatusFilter: "r.referral_status=?",
+  reviewStatusFilter: "n.review_status=?",
+  outcomeFilter: "a.outcome=?",
+  auditSearchFilter:
+    "(a.action_name ILIKE ? OR a.resource_type ILIKE ? OR a.resource_identifier ILIKE ?)",
 };

@@ -18,16 +18,26 @@ export async function runMigrations({ log = console.log } = {}) {
     // Another instance may be migrating right now; wait for it instead of failing.
     let locked = false;
     for (let attempt = 0; attempt < 30 && !locked; attempt++) {
-      [{ acquired: locked }] = await query(migrationQueries.acquireLock, [], connection);
+      [{ acquired: locked }] = await query(
+        migrationQueries.acquireLock,
+        [],
+        connection,
+      );
       if (!locked) await wait(1000);
     }
     if (!locked) throw new Error("Another migration is running");
     await query(migrationQueries.createMigrationTable, [], connection);
     const dir = new URL("../../migrations/", import.meta.url);
-    for (const name of (await readdir(dir)).filter((n) => n.endsWith(".sql")).sort()) {
+    for (const name of (await readdir(dir))
+      .filter((n) => n.endsWith(".sql"))
+      .sort()) {
       const sql = await readFile(new URL(name, dir), "utf8");
       const checksum = createHash("sha256").update(sql).digest("hex");
-      const found = await query(migrationQueries.findMigration, [name], connection);
+      const found = await query(
+        migrationQueries.findMigration,
+        [name],
+        connection,
+      );
       if (found.length) {
         if (found[0].checksum !== checksum)
           throw new Error(`Applied migration changed: ${name}`);
@@ -37,7 +47,11 @@ export async function runMigrations({ log = console.log } = {}) {
       await connection.query("BEGIN");
       try {
         await query(sql, [], connection);
-        await query(migrationQueries.recordMigration, [name, checksum], connection);
+        await query(
+          migrationQueries.recordMigration,
+          [name, checksum],
+          connection,
+        );
         await connection.query("COMMIT");
       } catch (error) {
         await connection.query("ROLLBACK");

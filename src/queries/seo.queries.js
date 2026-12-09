@@ -13,7 +13,9 @@ export const seoQueries = {
     FROM users u ${authorJoin}
     WHERE ${indexableAuthor}
     ORDER BY u.updated_at DESC LIMIT ${Number(limit)}`,
-  posts: (limit) => `SELECT p.id, COALESCE(p.updated_at,p.created_at) AS "updatedAt"
+  posts: (
+    limit,
+  ) => `SELECT p.id, COALESCE(p.updated_at,p.created_at) AS "updatedAt"
     FROM posts p JOIN users u ON u.id=p.user_id ${authorJoin}
     WHERE p.is_anonymous=FALSE AND ${indexableAuthor}
     ORDER BY p.created_at DESC LIMIT ${Number(limit)}`,

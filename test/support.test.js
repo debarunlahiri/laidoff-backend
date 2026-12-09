@@ -5,7 +5,7 @@ import request from "supertest";
 import multer from "multer";
 import { randomUUID } from "node:crypto";
 import { ZodError } from "zod";
-import { createSupportRouter } from "../src/routes/support.js";
+import { createSupportRouter } from "../src/routes/support.routes.js";
 import { supportQueries as sql } from "../src/queries/support.queries.js";
 import { enforceVerification } from "../src/middleware/verification-gate.js";
 

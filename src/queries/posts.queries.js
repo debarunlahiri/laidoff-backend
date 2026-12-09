@@ -16,11 +16,11 @@ export const postQueries = {
     "INSERT INTO posts(id,user_id,post_content,post_topic,company_id,is_anonymous,upload_id,quoted_post_id) VALUES(?,?,?,?,?,?,?,?)",
   deletePost: "DELETE FROM posts WHERE id=?",
   findPostForEdit:
-    "SELECT p.user_id,p.post_content AS text,p.post_topic AS topic,p.company_id AS \"companyId\",p.upload_id AS \"uploadId\" FROM posts p WHERE p.id=?",
+    'SELECT p.user_id,p.post_content AS text,p.post_topic AS topic,p.company_id AS "companyId",p.upload_id AS "uploadId" FROM posts p WHERE p.id=?',
   updatePost:
     "UPDATE posts SET post_content=?,post_topic=?,company_id=?,edited_at=utc_now(),updated_at=utc_now() WHERE id=?",
   findCommentForEdit:
-    "SELECT user_id,comment_content AS text,upload_id AS \"uploadId\" FROM comments WHERE id=? AND post_id=?",
+    'SELECT user_id,comment_content AS text,upload_id AS "uploadId" FROM comments WHERE id=? AND post_id=?',
   updateComment:
     "UPDATE comments SET comment_content=?,edited_at=utc_now(),updated_at=utc_now() WHERE id=?",
   findReaction:
@@ -113,4 +113,6 @@ export const postQueries = {
     COALESCE((SELECT json_agg(json_build_object('value',s.subcategory_key,'label',s.subcategory_label) ORDER BY s.display_position,s.subcategory_label)
       FROM report_subcategories s WHERE s.category_id=c.id AND s.is_active),'[]'::json) AS subcategories
     FROM report_categories c WHERE c.is_active ORDER BY c.display_position,c.category_label`,
+  countPostImages:
+    "SELECT count(*)::int AS images FROM post_images WHERE post_id=?",
 };

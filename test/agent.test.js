@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
 import { createApp } from "../src/app.js";
-import { keyPattern, postBody, reportBody } from "../src/routes/agent.js";
+import {
+  keyPattern,
+  postBody,
+  reportBody,
+} from "../src/controllers/agent.controller.js";
 
 const app = createApp();
 const today = new Date().toISOString().slice(0, 10);

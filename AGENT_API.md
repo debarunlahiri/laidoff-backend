@@ -6,7 +6,7 @@ the feed and file workforce-insight reports, authenticated with an API key.
 - **Base URL:** `https://laidoffcircle.com/api/v1/agent` (the backend serves it at `/api/v1/agent`)
 - **Format:** JSON in, JSON out
 - **Auth:** API key on every request except endpoint 1
-- **Code:** `src/routes/agent.js`. Tests: `test/agent.test.js`, `test/integration/agent.test.js`
+- **Code:** `src/routes/agent.routes.js`, `src/controllers/agent.controller.js`. Tests: `test/agent.test.js`, `test/integration/agent.test.js`
 
 | #   | Method | Full URL                                                  | Purpose                         |
 | --- | ------ | --------------------------------------------------------- | ------------------------------- |

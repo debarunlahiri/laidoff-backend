@@ -61,7 +61,10 @@ test("query builders reject unsafe identifiers and pagination", () => {
 });
 
 test("report upserts bind category, reason and subcategory", () => {
-  for (const sql of [postQueries.upsertReport, postQueries.upsertCommentReport]) {
+  for (const sql of [
+    postQueries.upsertReport,
+    postQueries.upsertCommentReport,
+  ]) {
     assert.equal((sql.match(/\?/g) ?? []).length, 6);
     assert.match(
       sql,

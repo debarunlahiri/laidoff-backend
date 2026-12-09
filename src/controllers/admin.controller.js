@@ -1,13 +1,8 @@
-import { Router } from "express";
-import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
 import { query } from "../db/db.js";
 import { HttpError, page, text, uuid } from "../utils/http.js";
 import { config } from "../config/config.js";
 import { adminQueries as sql } from "../queries/admin.queries.js";
-import { adminSupport } from "./support.js";
-import { adminConsole } from "./admin-console.js";
 import { emailConfigured, sendMail } from "../services/email.js";
 import {
   emailSettingsSchema,
@@ -30,36 +25,23 @@ import {
   sendWelcomeEmail,
 } from "../services/email-verification.js";
 
-export const admin = Router();
-
-// Every admin route needs an active administrator account. Everyone else gets the
-// exact response an unknown URL gets, so the admin API's existence isn't revealed.
-admin.use(
-  rateLimit({
-    windowMs: 60000,
-    limit: 120,
-    standardHeaders: "draft-8",
-    legacyHeaders: false,
-    message: { error: { message: "Too many requests" } },
-  }),
-  async (req, res, next) => {
-    const [row] = await query(sql.isAdmin, [req.user.id]);
-    if (!row?.isAdmin)
-      return res.status(404).json({ error: { message: "Route not found" } });
-    next();
-  },
-);
-
-admin.use("/support", adminSupport);
-admin.use(adminConsole);
+export const routeNotFound = async (req, res, next) => {
+  const [row] = await query(sql.isAdmin, [req.user.id]);
+  if (!row?.isAdmin)
+    return res.status(404).json({ error: { message: "Route not found" } });
+  next();
+};
 
 const like = (value) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
+
 const templateKey = (value) => {
   if (!templateKeys.includes(value))
     throw new HttpError(404, "Unknown template");
   return value;
 };
+
 const str = (max) => z.string().max(max);
+
 const contentSchema = z
   .strictObject({
     subject: str(200),
@@ -80,8 +62,7 @@ const contentSchema = z
   })
   .partial();
 
-// ---------- Overview ----------
-admin.get("/overview", async (_req, res) => {
+export const getOverview = async (_req, res) => {
   const [users] = await query(sql.userStats);
   const byStatus = Object.fromEntries(
     (await query(sql.emailStats)).map((r) => [r.status, r.total]),
@@ -96,10 +77,9 @@ admin.get("/overview", async (_req, res) => {
     },
     sentByTemplate: await query(sql.emailStatsByTemplate),
   });
-});
+};
 
-// ---------- Templates ----------
-admin.get("/email/templates", async (_req, res) => {
+export const getEmailTemplates = async (_req, res) => {
   const stored = await loadStoredTemplates();
   res.json(
     templateKeys.map((key) => ({
@@ -111,23 +91,26 @@ admin.get("/email/templates", async (_req, res) => {
       defaults: defaultTemplates[key],
     })),
   );
-});
-admin.put("/email/templates/:key", async (req, res) => {
+};
+
+export const putEmailTemplatesByKey = async (req, res) => {
   const key = templateKey(req.params.key);
   const content = contentSchema.parse(req.body);
   await query(sql.saveTemplate, [key, JSON.stringify(content), req.user.id]);
   clearTemplateCache();
   res.status(204).end();
-});
-admin.delete("/email/templates/:key", async (req, res) => {
+};
+
+export const deleteEmailTemplatesByKey = async (req, res) => {
   await query(sql.deleteTemplate, [templateKey(req.params.key)]);
   clearTemplateCache();
   res.status(204).end();
-});
+};
 
 const sampleVars = (name = "Alex Morgan", email = "alex@example.com") =>
   emailVariables({ name, email });
-admin.post("/email/templates/:key/preview", async (req, res) => {
+
+export const createEmailTemplatesByKeyPreview = async (req, res) => {
   const key = templateKey(req.params.key);
   const body = z
     .object({
@@ -146,8 +129,9 @@ admin.post("/email/templates/:key/preview", async (req, res) => {
       },
     ),
   );
-});
-admin.post("/email/templates/:key/test", async (req, res) => {
+};
+
+export const createEmailTemplatesByKeyTest = async (req, res) => {
   const key = templateKey(req.params.key);
   const body = z
     .object({
@@ -171,27 +155,27 @@ admin.post("/email/templates/:key/test", async (req, res) => {
     subject: `[Test] ${mail.subject}`,
   });
   res.json({ sent, to });
-});
+};
 
-// ---------- Settings ----------
-admin.get("/email/settings", async (_req, res) => {
+export const getEmailSettings2 = async (_req, res) => {
   res.json({
     settings: await getEmailSettings(),
     smtpConfigured: emailConfigured(),
     smtpHost: config.SMTP_HOST,
     smtpUser: config.SMTP_USER,
   });
-});
-admin.put("/email/settings", async (req, res) => {
+};
+
+export const putEmailSettings = async (req, res) => {
   const patch = emailSettingsSchema.parse(req.body);
   res.json({ settings: await saveEmailSettings(patch, req.user.id) });
-});
-admin.delete("/email/settings", async (_req, res) => {
-  res.json({ settings: await resetEmailSettings() });
-});
+};
 
-// ---------- Delivery log ----------
-admin.get("/email/logs", async (req, res) => {
+export const deleteEmailSettings = async (_req, res) => {
+  res.json({ settings: await resetEmailSettings() });
+};
+
+export const getEmailLogs = async (req, res) => {
   const { limit, offset } = page(req);
   const filters = z
     .object({
@@ -202,23 +186,22 @@ admin.get("/email/logs", async (req, res) => {
   const conditions = [];
   const params = [];
   if (filters.status) {
-    conditions.push("status=?");
+    conditions.push(sql.logStatusEquals);
     params.push(filters.status);
   }
   if (filters.search?.trim()) {
-    conditions.push("recipient ILIKE ?");
+    conditions.push(sql.recipientMatches);
     params.push(like(filters.search.trim()));
   }
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const where = conditions.length ? sql.whereClause(conditions) : "";
   const [{ total }] = await query(sql.countLogs(where), params);
   res.json({
     total,
     items: await query(sql.listLogs(where), [...params, limit, offset]),
   });
-});
+};
 
-// ---------- Users ----------
-admin.get("/users", async (req, res) => {
+export const getUsers = async (req, res) => {
   const { limit, offset } = page(req);
   const filters = z
     .object({
@@ -234,31 +217,31 @@ admin.get("/users", async (req, res) => {
   const conditions = [];
   const params = [];
   if (filters.search?.trim()) {
-    conditions.push("(email ILIKE ? OR full_name ILIKE ?)");
+    conditions.push(sql.userSearchFilter);
     params.push(like(filters.search.trim()), like(filters.search.trim()));
   }
-  if (filters.verified === "yes")
-    conditions.push("email_verified_at IS NOT NULL");
-  if (filters.verified === "no") conditions.push("email_verified_at IS NULL");
+  if (filters.verified === "yes") conditions.push(sql.emailVerifiedAtPresent);
+  if (filters.verified === "no") conditions.push(sql.emailVerifiedAtMissing);
   if (filters.status !== "all") {
-    conditions.push("account_status=?");
+    conditions.push(sql.accountStatusEquals);
     params.push(filters.status);
   }
   if (filters.role !== "all")
     conditions.push(`is_admin=${filters.role === "admin"}`);
-  if (filters.badge === "none") conditions.push("verified_badge IS NULL");
+  if (filters.badge === "none") conditions.push(sql.verifiedBadgeMissing);
   else if (filters.badge !== "all") {
-    conditions.push("verified_badge=?");
+    conditions.push(sql.verifiedBadgeEquals);
     params.push(filters.badge);
   }
-  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const where = conditions.length ? sql.whereClause(conditions) : "";
   const [{ total }] = await query(sql.countUsers(where), params);
   res.json({
     total,
     items: await query(sql.listUsers(where), [...params, limit, offset]),
   });
-});
-admin.patch("/users/:id", async (req, res) => {
+};
+
+export const updateUsersById = async (req, res) => {
   const id = uuid(req.params.id);
   const patch = z
     .strictObject({
@@ -283,51 +266,55 @@ admin.patch("/users/:id", async (req, res) => {
   const assignments = [];
   const params = [];
   if (patch.name !== undefined)
-    (assignments.push("full_name=?"), params.push(patch.name));
+    (assignments.push(sql.fullNameEquals), params.push(patch.name));
   if (patch.emailVerified !== undefined)
     assignments.push(
       patch.emailVerified
-        ? "email_verified_at=COALESCE(email_verified_at,utc_now())"
+        ? sql.emailVerifiedAtSetIfEmpty
         : "email_verified_at=NULL",
     );
   if (patch.accountStatus !== undefined)
-    (assignments.push("account_status=?"), params.push(patch.accountStatus));
+    (assignments.push(sql.accountStatusEquals),
+      params.push(patch.accountStatus));
   if (patch.isAdmin !== undefined)
-    (assignments.push("is_admin=?"), params.push(patch.isAdmin));
+    (assignments.push(sql.isAdminEquals), params.push(patch.isAdmin));
   if (patch.badge !== undefined)
-    (assignments.push("verified_badge=?"), params.push(patch.badge));
+    (assignments.push(sql.verifiedBadgeEquals), params.push(patch.badge));
   if (patch.reminderCount !== undefined)
-    (assignments.push("verification_reminder_count=?"),
+    (assignments.push(sql.reminderCountEquals),
       params.push(patch.reminderCount));
   if (!assignments.length) throw new HttpError(400, "Nothing to update");
   const result = await query(sql.updateUser(assignments), [...params, id]);
   if (!result.affectedRows) throw new HttpError(404, "User not found");
   const [user] = await query(sql.findUser, [id]);
   res.json(user);
-});
+};
+
 async function targetUser(req) {
   const [user] = await query(sql.findUser, [uuid(req.params.id)]);
   if (!user) throw new HttpError(404, "User not found");
   return user;
 }
-admin.post("/users/:id/send-verification", async (req, res) => {
+
+export const createUsersByIdSendVerification = async (req, res) => {
   const user = await targetUser(req);
   if (user.emailVerifiedAt)
     throw new HttpError(400, "This email is already verified");
   res.json({ sent: await sendVerificationEmail(user) });
-});
-admin.post("/users/:id/send-welcome", async (req, res) => {
+};
+
+export const createUsersByIdSendWelcome = async (req, res) => {
   const user = await targetUser(req);
   res.json({
     sent: await sendWelcomeEmail(user, Boolean(user.emailVerifiedAt)),
   });
-});
-// Permanently removes the user and all their content (cascade).
-admin.delete("/users/:id", async (req, res) => {
+};
+
+export const deleteUsersById = async (req, res) => {
   const id = uuid(req.params.id);
   if (id === req.user.id)
     throw new HttpError(400, "You can't delete your own account");
-  const result = await query("DELETE FROM users WHERE id=?", [id]);
+  const result = await query(sql.deleteUser, [id]);
   if (!result.affectedRows) throw new HttpError(404, "User not found");
   res.json({ deleted: true });
-});
+};
